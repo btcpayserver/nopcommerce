@@ -16,7 +16,12 @@ ARG NOPCOMMERCE_VERSION
 WORKDIR /src
 COPY --from=nopcommerce-src /nop/src .
 COPY . /src/Plugins/Payments.BTCPayServer/
-RUN dotnet sln NopCommerce.sln add Plugins/Payments.BTCPayServer/Nop.Plugin.Payments.BTCPayServer.csproj
+# NB: the csproj file name is Nop.Plugin.Payments.BtcPayServer.csproj (BtcPay,
+# not BTCPay) while plugin.json declares Nop.Plugin.Payments.BTCPayServer.dll.
+# On case-insensitive filesystems that mismatch is invisible; on Linux the
+# built DLL must be renamed to match the descriptor or nopCommerce cannot
+# load the plugin.
+RUN dotnet sln NopCommerce.sln add Plugins/Payments.BTCPayServer/Nop.Plugin.Payments.BtcPayServer.csproj
 RUN dotnet build NopCommerce.sln --no-incremental -c Release
 
 # Publish Nop.Web; the Plugins/** include in Nop.Web.csproj ships the plugin
@@ -24,7 +29,13 @@ WORKDIR /src/Presentation/Nop.Web
 RUN dotnet publish Nop.Web.csproj -c Release -o /app/published
 
 WORKDIR /app/published
-RUN mkdir logs bin \
+# Align the plugin assembly name with plugin.json's FileName (case mismatch
+# between the csproj name and the descriptor, see note above).
+RUN PLUGDIR=/app/published/Plugins/Payments.BTCPayServer \
+    && if [ -f "$PLUGDIR/Nop.Plugin.Payments.BtcPayServer.dll" ] && [ ! -f "$PLUGDIR/Nop.Plugin.Payments.BTCPayServer.dll" ]; then \
+           cp "$PLUGDIR/Nop.Plugin.Payments.BtcPayServer.dll" "$PLUGDIR/Nop.Plugin.Payments.BTCPayServer.dll"; \
+       fi \
+    && mkdir logs bin \
     && chmod 775 App_Data \
                  App_Data/DataProtectionKeys \
                  bin \
