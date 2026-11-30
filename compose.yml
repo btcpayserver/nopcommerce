@@ -1,0 +1,39 @@
+name: nopcommerce-btcpay
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NOPCOMMERCE_VERSION: release-4.90.8
+    image: nopcommerce-btcpay:latest
+    container_name: nopcommerce-btcpay-web
+    ports:
+      - "8088:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - appdata:/app/App_Data
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: nopcommerce-btcpay-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: "nopcommerce_btcpay"
+      POSTGRES_DB: "nopcommerce"
+      POSTGRES_USER: "postgres"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nopcommerce"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  dbdata:
+  appdata:
