@@ -42,7 +42,6 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             {
                 string jsonStr = await new StreamReader(Request.Body).ReadToEndAsync();
                 var webhookEvent = JsonConvert.DeserializeObject<WebhookInvoiceEvent>(jsonStr);
-                var BtcPaySecret = BtcPaySig.Split('=')[1];
                 if (webhookEvent is null || webhookEvent?.InvoiceId?.StartsWith("__test__") is true || webhookEvent?.Type == WebhookEventType.InvoiceCreated)
                 {
                     return Ok();
@@ -64,7 +63,17 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
 
                 var settings = await _settingService.LoadSettingAsync<BtcPaySettings>(order.StoreId);
 
-                if (settings.WebHookSecret is not null && !BtcPayService.CheckSecretKey(settings.WebHookSecret, jsonStr, BtcPaySecret))
+                // webhooks are only processed for stores with a configured
+                // webhook secret; without it the signature cannot be verified
+                if (string.IsNullOrWhiteSpace(settings.WebHookSecret))
+                {
+                    await _logger.ErrorAsync("Webhook secret is not configured");
+                    return StatusCode(StatusCodes.Status400BadRequest);
+                }
+
+                var sigParts = BtcPaySig?.Split('=', 2);
+                if (sigParts is null || sigParts.Length != 2 ||
+                    !BtcPayService.CheckSecretKey(settings.WebHookSecret, jsonStr, sigParts[1]))
                 {
                     await _logger.ErrorAsync("Bad secret key");
                     return StatusCode(StatusCodes.Status400BadRequest);

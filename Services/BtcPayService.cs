@@ -30,13 +30,26 @@ namespace Nop.Plugin.Payments.BTCPayServer.Services
 
         public static bool CheckSecretKey(string key, string message, string signature)
         {
-            var msgBytes = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(message));
-            string hashString = string.Empty;
-            foreach (byte x in msgBytes)
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(signature))
+                return false;
+
+            // BTCPay signs webhooks with HMAC-SHA256 given as a 64 character
+            // hex string; malformed signatures are rejected before comparing
+            if (signature.Length != 64)
+                return false;
+
+            byte[] providedSignature;
+            try
             {
-                hashString += String.Format("{0:x2}", x);
+                providedSignature = Convert.FromHexString(signature);
             }
-            return (hashString == signature);
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                return false;
+            }
+
+            var expectedSignature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(message));
+            return CryptographicOperations.FixedTimeEquals(expectedSignature, providedSignature);
         }
 
         public async Task<InvoiceData> CreateInvoice(BtcPaySettings settings, PaymentDataModel paymentData)
@@ -127,6 +140,21 @@ namespace Nop.Plugin.Payments.BTCPayServer.Services
         {
             if (order.PaymentMethodSystemName !=  "Payments.BTCPayServer")
                 return false;
+
+            // only act on invoices that were created for this order
+            var invoiceOrderId = invoiceData.Metadata?["orderId"]?.ToString();
+            if (!Guid.TryParse(invoiceOrderId, out var invoiceOrderGuid) || invoiceOrderGuid != order.OrderGuid)
+            {
+                await _orderService.InsertOrderNoteAsync(new OrderNote
+                {
+                    OrderId = order.Id,
+                    Note = $"BTCPayServer: Ignored invoice {invoiceData.Id} because it does not belong to this order",
+                    DisplayToCustomer = false,
+                    CreatedOnUtc = DateTime.UtcNow
+                });
+
+                return false;
+            }
 
             var newPaymentStatus = order.PaymentStatus;
             var newOrderStatus = order.OrderStatus;
