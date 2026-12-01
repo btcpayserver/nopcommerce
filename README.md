@@ -91,6 +91,20 @@ BTCPay **Store ID** can be obtained from your BTCPay Server, in Store Settings >
 
 Now your BTCPay Server is connected to your nopCommerce successfully.
 
+## Running locally with Docker (for developers)
+
+The repository ships a Docker setup that builds the plugin against a pinned nopCommerce release and starts a ready-to-use test store without an existing nopCommerce installation:
+
+```bash
+docker compose up --build
+```
+
+- The web image clones nopCommerce `release-4.90.8`, compiles the plugin from this repository against it and publishes Nop.Web with the plugin preinstalled.
+- PostgreSQL starts with the `citext` extension enabled (required by the nopCommerce migrations). On first start you land on the nopCommerce installer at `http://localhost:8088` — choose PostgreSQL with host `postgres`, database `nopcommerce`, user `postgres` and the password from `compose.yml`.
+- After the installer completes, restart the web container once: `docker compose restart web`.
+- Rebuild after plugin changes with `docker compose build web && docker compose up -d web`.
+- When the store is exposed through a TLS-terminating proxy (frp, nginx, Cloudflare, ...), keep `HostingConfig__UseProxy: "true"` from `compose.yml` so forwarded `X-Forwarded-Proto` headers are honored, enable SSL for the store in the admin area (`Configuration > Stores`), and make sure the store URL uses `https://` — otherwise the application generates `http://` links and BTCPay redirects back incorrectly.
+
 ## Support
 
 Feel free to join our support channel over at [Mattermost](https://chat.btcpayserver.org/) or [Telegram](https://t.me/btcpayserver) if you need help or have any further questions.
