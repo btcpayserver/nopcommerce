@@ -159,7 +159,10 @@ namespace Nop.Plugin.Payments.BTCPayServer.Services
             var newPaymentStatus = order.PaymentStatus;
             var newOrderStatus = order.OrderStatus;
 
-            order.AuthorizationTransactionId = invoiceData.Id;
+            // keep the invoice id that was stored for this order at checkout;
+            // webhook data must not repoint it, refunds are computed against it
+            if (string.IsNullOrEmpty(order.AuthorizationTransactionId))
+                order.AuthorizationTransactionId = invoiceData.Id;
             switch (invoiceData.Status)
             {
                 case InvoiceStatus.New:

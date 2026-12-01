@@ -79,6 +79,19 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
                     return StatusCode(StatusCodes.Status400BadRequest);
                 }
 
+                // BTCPay sends webhooks for every invoice of the connected
+                // store, and invoices created outside the checkout (point of
+                // sale apps, pay buttons) can carry any orderId in their
+                // metadata. Only the invoice that was created for this order
+                // at checkout may change it.
+                if (!string.IsNullOrEmpty(order.AuthorizationTransactionId) &&
+                    webhookEvent.InvoiceId != order.AuthorizationTransactionId)
+                {
+                    await _logger.InformationAsync(
+                        $"BTCPayServer: Ignored webhook for invoice {webhookEvent.InvoiceId} because it was not created for order {order.Id}");
+                    return Ok();
+                }
+
                 var invoice = await _btcPayService.GetInvoice(settings, webhookEvent.InvoiceId);
                 await _btcPayService.UpdateOrderWithInvoice(order, invoice, webhookEvent);
                 /*if (await _btcPayService.UpdateOrderWithInvoice(order, invoice, webhookEvent))
