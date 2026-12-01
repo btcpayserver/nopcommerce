@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using Autofac.Core;
@@ -28,10 +30,14 @@ using NUglify.Helpers;
 namespace Nop.Plugin.Payments.BTCPayServer.Controllers
 {
     [Area(AreaNames.ADMIN)]
-    [AutoValidateAntiforgeryToken]
     public class PaymentBTCPayServerController : BasePaymentController
     {
         #region Fields
+
+        /// <summary>
+        /// Maximum age (in seconds) of an automatic configuration callback token
+        /// </summary>
+        private const int MaxAuthorizeStateAgeSeconds = 15 * 60;
 
         private readonly ILocalizationService _localizationService;
         private readonly INotificationService _notificationService;
@@ -115,9 +121,16 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             //var adminUrl = new Uri(new Uri(myStore.Url),
             //    _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayServer",
             //        new { ssid = myStore.Id, btcpayuri = btcpayUri }));
+            // the callback deliberately carries the state as its ONLY query
+            // parameter: a nested query inside the authorize redirect does not
+            // survive BTCPay's login round-trip (one decode level is lost,
+            // which splits the callback at "&" and drops the extra parameters).
+            // A plain hex state has no separators and survives; ssid defaults
+            // to the current store and the BTCPay URL is already persisted by
+            // the Configure POST, so neither needs to travel in the callback.
             var adminUrl = new Uri(new Uri("https://" + Request.Host.Value),
                 _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayServer",
-                    new { ssid = myStore.Id, btcpayuri = btcpayUri }));
+                    new { state = btcPaySettings.AuthorizeState }));
 
 
             var uri = BTCPayServerClient.GenerateAuthorizeUri(btcpayUri,
@@ -135,7 +148,12 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
         }
 
 
+        // antiforgery validation is enforced here explicitly (and not at class
+        // level): on .NET 9 a class-level [AutoValidateAntiforgeryToken] takes
+        // precedence over the action-level [IgnoreAntiforgeryToken] of the
+        // BTCPay callback below and rejects the server-to-server POST
         [HttpPost]
+        [AutoValidateAntiforgeryToken]
         [AuthorizeAdmin]
         public async Task<IActionResult> Configure(ConfigurationModel model, string command = null)
         {
@@ -152,6 +170,8 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
                 settings.BtcPayStoreID = "";
                 settings.WebHookSecret = "";
                 settings.BtcPayUrl = "";
+                settings.AuthorizeState = null;
+                settings.AuthorizeStateIssuedAtUtc = 0;
                 await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
                 ModelState.Clear();
 
@@ -173,6 +193,13 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             if (command == "getautomaticapikeyconfig")
             {
                 settings.BtcPayUrl = model.BtcPayUrl;
+
+                // a fresh one-time token is issued for every automatic
+                // configuration attempt; the BTCPay callback is only accepted
+                // while it presents this token and only within a short window
+                settings.AuthorizeState = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                settings.AuthorizeStateIssuedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
                 await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
 
                 string? result = GetRedirectUri(settings);
@@ -217,8 +244,10 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             return await Configure();
         }
 
+        // called back by the BTCPay server after the admin authorized the API
+        // key; no antiforgery token can be sent by a server-to-server POST, so
+        // the request is protected by the one-time state token instead
         [HttpPost]
-        [IgnoreAntiforgeryToken]
         public async Task<IActionResult> GetAutomaticApiKeyConfig()
         {
             var myStore = _storeContext.GetCurrentStore();
@@ -233,16 +262,34 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             var storeScope = await _storeContext.GetActiveStoreScopeConfigurationAsync();
             var settings = await _settingService.LoadSettingAsync<BtcPaySettings>(storeScope);
 
+            // the callback is protected by the one-time token that was issued
+            // to the admin when the automatic configuration was started
+            Request.Query.TryGetValue("state", out var statex);
+            var state = statex.FirstOrDefault() ?? string.Empty;
+            if (!StateTokenMatches(state, settings.AuthorizeState))
+            {
+                return NotFound();
+            }
+
+            // the token expires quickly so that an abandoned setup does not
+            // leave an indefinitely reusable callback
+            var stateAgeSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - settings.AuthorizeStateIssuedAtUtc;
+            if (settings.AuthorizeStateIssuedAtUtc <= 0 || stateAgeSeconds is < 0 or > MaxAuthorizeStateAgeSeconds)
+            {
+                return NotFound();
+            }
+
+            // the token is consumed before any provider I/O; a replayed
+            // callback is rejected from this point on
+            settings.AuthorizeState = null;
+            settings.AuthorizeStateIssuedAtUtc = 0;
+            await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
+
             try
             {
                 Request.Form.TryGetValue("apiKey", out var apiKey);
                 Request.Form.TryGetValue("permissions[]", out var permissions);
                 Permission.TryParse(permissions.FirstOrDefault(), out var permission);
-                if (Request.Query.TryGetValue("btcpayuri", out var btcpayUris) &&
-                    btcpayUris.FirstOrDefault() is { } stringbtcpayUri)
-                {
-                    settings.BtcPayUrl = stringbtcpayUri;
-                }
 
                 settings.ApiKey = apiKey;
                 settings.BtcPayStoreID = permission.Scope;
@@ -264,12 +311,28 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
                 {
                 }
 
-                _paymentSettings.ActivePaymentMethodSystemNames.Add("Payments.BTCPayServer");
+                // the token was already consumed at callback entry
 
-                await _settingService.SaveSettingAsync<PaymentSettings>(_paymentSettings);
-                await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
+                if (string.IsNullOrEmpty(settings.ApiKey) || string.IsNullOrEmpty(settings.BtcPayStoreID))
+                {
+                    await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
 
-                _notificationService.SuccessNotification("Settings automatically configured and payment method activated.");
+                    _notificationService.ErrorNotification("Automatic configuration failed: the BTCPay server did not return a valid API key and store. The payment method was not activated.");
+                }
+                else
+                {
+                    _paymentSettings.ActivePaymentMethodSystemNames.Add("Payments.BTCPayServer");
+
+                    await _settingService.SaveSettingAsync<PaymentSettings>(_paymentSettings);
+                    await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
+
+                    _notificationService.SuccessNotification("Settings automatically configured and payment method activated.");
+
+                    if (string.IsNullOrEmpty(settings.WebHookSecret))
+                    {
+                        _notificationService.ErrorNotification("The webhook could not be created automatically. Payment status updates may be delayed until a webhook secret is configured.");
+                    }
+                }
 
 
             }
@@ -280,6 +343,18 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
             }
             return RedirectToAction(nameof(Configure));
 
+        }
+
+        private static bool StateTokenMatches(string provided, string? expected)
+        {
+            if (string.IsNullOrEmpty(expected))
+                return false;
+
+            var providedBytes = Encoding.UTF8.GetBytes(provided);
+            var expectedBytes = Encoding.UTF8.GetBytes(expected);
+
+            return providedBytes.Length == expectedBytes.Length &&
+                CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
         }
 
         #endregion
