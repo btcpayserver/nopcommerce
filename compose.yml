@@ -9,6 +9,12 @@ services:
         NOPCOMMERCE_VERSION: release-4.90.8
     image: nopcommerce-btcpay:latest
     container_name: nopcommerce-btcpay-web
+    environment:
+      # nop only honors X-Forwarded-Proto (set by the frpc tunnel) when the
+      # HostingConfig.UseProxy option is on; without it the app generates
+      # http:// absolute URLs behind the https termination. nop binds config
+      # sections by full class name (HostingConfig), not "Hosting".
+      HostingConfig__UseProxy: "true"
     ports:
       - "8088:80"
     depends_on:
