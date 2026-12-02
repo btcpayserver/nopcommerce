@@ -45,7 +45,7 @@ jobs:
       - name: Fetch nopCommerce ${{ matrix.nop_version }}
         run: |
           git clone --depth 1 --branch "${{ matrix.nop_version }}" \
-            https://github.com/nopSolutions/nopCommerce.git "$GITHUB_WORKSPACE/nop"
+            https://github.com/nopSolutions/nopCommerce.git "$RUNNER_TEMP/nop"
 
       - name: Inject plugin into the nopCommerce tree
         run: |
@@ -53,17 +53,17 @@ jobs:
             --exclude .git/ --exclude .github/ --exclude docker/ \
             --exclude 'compose*.yml' --exclude Dockerfile \
             --exclude obj/ --exclude bin/ \
-            ./ "$GITHUB_WORKSPACE/nop/src/Plugins/Payments.BTCPayServer/"
+            ./ "$RUNNER_TEMP/nop/src/Plugins/Payments.BTCPayServer/"
 
       - name: Add plugin to the solution and build
         run: |
-          cd "$GITHUB_WORKSPACE/nop/src"
+          cd "$RUNNER_TEMP/nop/src"
           dotnet sln NopCommerce.sln add "$PLUGIN_PROJECT"
           dotnet build NopCommerce.sln -c Release --nologo
 
       - name: Publish Nop.Web (yields the clean plugin folder)
         run: |
-          cd "$GITHUB_WORKSPACE/nop/src/Presentation/Nop.Web"
+          cd "$RUNNER_TEMP/nop/src/Presentation/Nop.Web"
           dotnet publish Nop.Web.csproj -c Release -o "$GITHUB_WORKSPACE/out" --nologo
 
       - name: Align plugin assembly name with plugin.json
@@ -79,7 +79,7 @@ jobs:
           fi
           # the build copies the descriptor; guard against a change in that behavior
           if [ ! -f "$PLUGDIR/plugin.json" ]; then
-            cp "$GITHUB_WORKSPACE/nop/src/Plugins/Payments.BTCPayServer/plugin.json" "$PLUGDIR/"
+            cp "$RUNNER_TEMP/nop/src/Plugins/Payments.BTCPayServer/plugin.json" "$PLUGDIR/"
           fi
           echo "--- plugin folder contents (${{ matrix.folder }}):"
           ls -la "$PLUGDIR"
