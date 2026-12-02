@@ -1,0 +1,48 @@
+name: nopcommerce-btcpay5
+
+# nopCommerce 5.00 test rig with the BTCPayServer plugin preinstalled.
+# nopCommerce 5.00 targets .NET 10, hence DOTNET_SDK=10.0-alpine.
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NOPCOMMERCE_VERSION: release-5.00.1
+        DOTNET_SDK: 10.0-alpine
+        ASPNET_RUNTIME: 10.0-alpine
+    image: nopcommerce-btcpay:5.00
+    container_name: nopcommerce-btcpay5-web
+    environment:
+      # see compose.yml: lets nop honor the X-Forwarded-Proto set by the frpc tunnel
+      HostingConfig__UseProxy: "true"
+    ports:
+      - "8091:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - appdata5:/app/App_Data
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: nopcommerce-btcpay5-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: "nopcommerce_btcpay"
+      POSTGRES_DB: "nopcommerce"
+      POSTGRES_USER: "postgres"
+    volumes:
+      - dbdata5:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nopcommerce"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  dbdata5:
+  appdata5:

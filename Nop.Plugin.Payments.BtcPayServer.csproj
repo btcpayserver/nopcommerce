@@ -1,6 +1,7 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <!-- TFM is inherited from the nopCommerce tree's Directory.Build.props
+         (net9.0 for 4.90, net10.0 for 5.00); the plugin is always built in-tree. -->
     <Copyright>Copyright © Nisaba Solutions</Copyright>
     <Company>Nisaba Solutions</Company>
     <Authors>Nisaba Solutions</Authors>

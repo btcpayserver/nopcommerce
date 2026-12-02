@@ -24,6 +24,9 @@ using Nop.Services.Orders;
 using Nop.Services.Payments;
 using Nop.Services.Plugins;
 using Nop.Services.Stores;
+#if NET10_0_OR_GREATER
+using Nop.Services.Helpers;
+#endif
 
 namespace Nop.Plugin.Payments.BTCPayServer
 {
