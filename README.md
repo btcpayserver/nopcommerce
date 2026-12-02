@@ -109,6 +109,12 @@ docker compose -f compose-5x.yml up --build
 - Rebuild after plugin changes with `docker compose build web && docker compose up -d web`.
 - When the store is exposed through a TLS-terminating proxy (frp, nginx, Cloudflare, ...), keep `HostingConfig__UseProxy: "true"` from the compose files so forwarded `X-Forwarded-Proto` headers are honored, enable SSL for the store in the admin area (`Configuration > Stores`), and make sure the store URL uses `https://` — otherwise the application generates `http://` links and BTCPay redirects back incorrectly.
 
+## Releasing
+
+Releases are automated: pushing a tag matching `v*` (e.g. `v1.13`) triggers the GitHub workflow, which builds the plugin against each pinned nopCommerce release (4.80.9 / 4.90.8 / 5.00.1), assembles `BTCPayServer-NopCommerce.zip` with a `BTCPayServer/nopCommerce-<version>/Payments.BTCPayServer/` folder per version, and attaches it to the release. Upload the zip to the nopCommerce marketplace. To dry-run the pipeline without creating a release, trigger the workflow manually from the Actions tab (the zip is uploaded as a workflow artifact).
+
+The version to release is the `Version` in `plugin.json`; keep the pinned nopCommerce versions in the workflow matrix in sync with the compose files.
+
 ## Support
 
 Feel free to join our support channel over at [Mattermost](https://chat.btcpayserver.org/) or [Telegram](https://t.me/btcpayserver) if you need help or have any further questions.

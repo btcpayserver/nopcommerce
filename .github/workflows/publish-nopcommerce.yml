@@ -1,0 +1,156 @@
+name: Create Release
+
+# Builds the plugin against the pinned nopCommerce releases (4.80 / 4.90 / 5.00)
+# and publishes a multi-version zip to a release when a vX.Y tag is pushed.
+# "vX.Y" follows the existing release convention (v1.12, ...).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # dry-run: build + assemble everything and upload the zip as a workflow
+  # artifact, but do not create a release
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # nopCommerce release the plugin is built against, per zip folder
+  # (keep in sync with compose.yml / compose-5x.yml)
+  PLUGIN_PROJECT: Plugins/Payments.BTCPayServer/Nop.Plugin.Payments.BtcPayServer.csproj
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nop_version: release-4.80.9
+            folder: nopCommerce-4.80
+            dotnet: '9.x'
+          - nop_version: release-4.90.8
+            folder: nopCommerce-4.90
+            dotnet: '9.x'
+          - nop_version: release-5.00.1
+            folder: nopCommerce-5.00
+            dotnet: '10.x'
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Set up .NET ${{ matrix.dotnet }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.dotnet }}
+
+      - name: Fetch nopCommerce ${{ matrix.nop_version }}
+        run: |
+          git clone --depth 1 --branch "${{ matrix.nop_version }}" \
+            https://github.com/nopSolutions/nopCommerce.git "$GITHUB_WORKSPACE/nop"
+
+      - name: Inject plugin into the nopCommerce tree
+        run: |
+          rsync -a \
+            --exclude .git/ --exclude .github/ --exclude docker/ \
+            --exclude 'compose*.yml' --exclude Dockerfile \
+            --exclude obj/ --exclude bin/ \
+            ./ "$GITHUB_WORKSPACE/nop/src/Plugins/Payments.BTCPayServer/"
+
+      - name: Add plugin to the solution and build
+        run: |
+          cd "$GITHUB_WORKSPACE/nop/src"
+          dotnet sln NopCommerce.sln add "$PLUGIN_PROJECT"
+          dotnet build NopCommerce.sln -c Release --nologo
+
+      - name: Publish Nop.Web (yields the clean plugin folder)
+        run: |
+          cd "$GITHUB_WORKSPACE/nop/src/Presentation/Nop.Web"
+          dotnet publish Nop.Web.csproj -c Release -o "$GITHUB_WORKSPACE/out" --nologo
+
+      - name: Align plugin assembly name with plugin.json
+        run: |
+          PLUGDIR="$GITHUB_WORKSPACE/out/Plugins/Payments.BTCPayServer"
+          # NB: the csproj file name is Nop.Plugin.Payments.BtcPayServer.csproj
+          # (BtcPay, not BTCPay) while plugin.json declares
+          # Nop.Plugin.Payments.BTCPayServer.dll. On case-insensitive
+          # filesystems that mismatch is invisible; on Linux the built DLL
+          # must exist under both names.
+          if [ -f "$PLUGDIR/Nop.Plugin.Payments.BtcPayServer.dll" ] && [ ! -f "$PLUGDIR/Nop.Plugin.Payments.BTCPayServer.dll" ]; then
+            cp "$PLUGDIR/Nop.Plugin.Payments.BtcPayServer.dll" "$PLUGDIR/Nop.Plugin.Payments.BTCPayServer.dll"
+          fi
+          # the build copies the descriptor; guard against a change in that behavior
+          if [ ! -f "$PLUGDIR/plugin.json" ]; then
+            cp "$GITHUB_WORKSPACE/nop/src/Plugins/Payments.BTCPayServer/plugin.json" "$PLUGDIR/"
+          fi
+          echo "--- plugin folder contents (${{ matrix.folder }}):"
+          ls -la "$PLUGDIR"
+
+      - name: Verify plugin folder
+        run: |
+          PLUGDIR="$GITHUB_WORKSPACE/out/Plugins/Payments.BTCPayServer"
+          for f in plugin.json Nop.Plugin.Payments.BTCPayServer.dll Views; do
+            test -e "$PLUGDIR/$f" || { echo "MISSING: $f"; exit 1; }
+          done
+          python3 - <<'EOF'
+          import json
+          m = json.load(open('plugin.json', encoding='utf-8-sig'))
+          folder = '${{ matrix.folder }}'.replace('nopCommerce-', '')
+          assert folder in m['SupportedVersions'], f"{folder} not in SupportedVersions {m['SupportedVersions']}"
+          print(f"plugin.json OK: version {m['Version']}, supports {m['SupportedVersions']}")
+          EOF
+
+      - name: Upload plugin folder artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.folder }}
+          path: ${{ github.workspace }}/out/Plugins/Payments.BTCPayServer/
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all plugin folders
+        uses: actions/download-artifact@v4
+        with:
+          path: staging
+
+      - name: Assemble release zip
+        run: |
+          mkdir -p ziproot/BTCPayServer
+          for dir in staging/nopCommerce-*; do
+            folder="$(basename "$dir")"
+            mkdir -p "ziproot/BTCPayServer/$folder/Payments.BTCPayServer"
+            cp -r "$dir/." "ziproot/BTCPayServer/$folder/Payments.BTCPayServer/"
+          done
+          ls ziproot/BTCPayServer
+          cd ziproot
+          zip -r "$GITHUB_WORKSPACE/BTCPayServer-NopCommerce.zip" BTCPayServer
+
+      - name: Verify release zip
+        run: |
+          unzip -l BTCPayServer-NopCommerce.zip
+          python3 - <<'EOF'
+          import zipfile
+          z = zipfile.ZipFile('BTCPayServer-NopCommerce.zip')
+          names = z.namelist()
+          for folder in ('nopCommerce-4.80', 'nopCommerce-4.90', 'nopCommerce-5.00'):
+              base = f'BTCPayServer/{folder}/Payments.BTCPayServer'
+              assert f'{base}/plugin.json' in names, f'{folder}: plugin.json missing'
+              assert f'{base}/Nop.Plugin.Payments.BTCPayServer.dll' in names, f'{folder}: BTCPayServer dll missing'
+          print('zip structure OK:', len(names), 'entries')
+          EOF
+
+      - name: Create Release and upload asset
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" BTCPayServer-NopCommerce.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Release $GITHUB_REF_NAME" \
+            --notes "nopCommerce plugin release $GITHUB_REF_NAME.
+
+          The zip contains a build of the plugin for each supported nopCommerce version (nopCommerce-4.80, nopCommerce-4.90, nopCommerce-5.00). Upload the folder matching your nopCommerce version to your store's Plugins directory, or install it from the admin area."
