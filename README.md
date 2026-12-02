@@ -1,4 +1,4 @@
-# BTCPay Server – Accept Bitcoin payments in nopCommerce
+﻿# BTCPay Server – Accept Bitcoin payments in nopCommerce
 
 ![BTCPay nopCommerce Banner](https://raw.githubusercontent.com/btcpayserver/nopcommerce/main/nopCommerceAcceptBitcoin.png)
 
@@ -93,17 +93,27 @@ Now your BTCPay Server is connected to your nopCommerce successfully.
 
 ## Running locally with Docker (for developers)
 
-The repository ships a Docker setup that builds the plugin against a pinned nopCommerce release and starts a ready-to-use test store without an existing nopCommerce installation:
+The repository ships a Docker setup that builds the plugin against a pinned nopCommerce release and starts a ready-to-use test store without an existing nopCommerce installation. Supported nopCommerce versions: **4.90 and 5.00** (5.00 targets .NET 10).
 
 ```bash
+# nopCommerce 4.90 rig (http://localhost:8088)
 docker compose up --build
+
+# nopCommerce 5.00 rig (http://localhost:8091)
+docker compose -f compose-5x.yml up --build
 ```
 
-- The web image clones nopCommerce `release-4.90.8`, compiles the plugin from this repository against it and publishes Nop.Web with the plugin preinstalled.
-- PostgreSQL starts with the `citext` extension enabled (required by the nopCommerce migrations). On first start you land on the nopCommerce installer at `http://localhost:8088` — choose PostgreSQL with host `postgres`, database `nopcommerce`, user `postgres` and the password from `compose.yml`.
-- After the installer completes, restart the web container once: `docker compose restart web`.
+- The web images clone a pinned nopCommerce release (`release-4.90.8` / `release-5.00.1`, set via the `NOPCOMMERCE_VERSION` build arg; 5.00 additionally builds with `DOTNET_SDK=10.0-alpine` / `ASPNET_RUNTIME=10.0-alpine`), compile the plugin from this repository against it and publish Nop.Web with the plugin preinstalled. The plugin csproj inherits the target framework from the nopCommerce tree, so the same source builds for all supported versions.
+- PostgreSQL starts with the `citext` extension enabled (required by the nopCommerce migrations). On first start you land on the nopCommerce installer — choose PostgreSQL with host `postgres`, database `nopcommerce`, user `postgres` and the password from the compose file.
+- After the installer completes, restart the web container once: `docker compose restart web` (or `docker compose -f compose-5x.yml restart web`).
 - Rebuild after plugin changes with `docker compose build web && docker compose up -d web`.
-- When the store is exposed through a TLS-terminating proxy (frp, nginx, Cloudflare, ...), keep `HostingConfig__UseProxy: "true"` from `compose.yml` so forwarded `X-Forwarded-Proto` headers are honored, enable SSL for the store in the admin area (`Configuration > Stores`), and make sure the store URL uses `https://` — otherwise the application generates `http://` links and BTCPay redirects back incorrectly.
+- When the store is exposed through a TLS-terminating proxy (frp, nginx, Cloudflare, ...), keep `HostingConfig__UseProxy: "true"` from the compose files so forwarded `X-Forwarded-Proto` headers are honored, enable SSL for the store in the admin area (`Configuration > Stores`), and make sure the store URL uses `https://` — otherwise the application generates `http://` links and BTCPay redirects back incorrectly.
+
+## Releasing
+
+Releases are automated: pushing a tag matching `v*` (e.g. `v2.0`) triggers the GitHub workflow, which builds the plugin against each pinned nopCommerce release (4.90.8 / 5.00.1), assembles `BTCPayServer-NopCommerce.zip` with a `BTCPayServer/nopCommerce-<version>/Payments.BTCPayServer/` folder per version, and attaches it to the release. nopCommerce 4.80 support was discontinued with v2.0 (the v1.12 release still ships a 4.80 folder and carries the security fixes). Upload the zip to the nopCommerce marketplace. To dry-run the pipeline without creating a release, trigger the workflow manually from the Actions tab (the zip is uploaded as a workflow artifact).
+
+The version to release is the `Version` in `plugin.json`; keep the pinned nopCommerce versions in the workflow matrix in sync with the compose files.
 
 ## Support
 

@@ -102,14 +102,22 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
                 ActiveStoreScopeConfiguration = storeScope
             };
 
+            #if NET10_0_OR_GREATER
+            var myStore = await _storeContext.GetCurrentStoreAsync();
+#else
             var myStore = _storeContext.GetCurrentStore();
+#endif
             ViewBag.UrlWebHook = new Uri(new Uri(myStore.Url),
                 _linkGenerator.GetPathByAction("Process", "WebHookBtcPay"));
 
             return View("~/Plugins/Payments.BTCPayServer/Views/Configure.cshtml", model);
         }
 
+        #if NET10_0_OR_GREATER
+        private async Task<string?> GetRedirectUri(BtcPaySettings btcPaySettings)
+#else
         private string? GetRedirectUri(BtcPaySettings btcPaySettings)
+#endif
         {
             if (string.IsNullOrEmpty(btcPaySettings?.BtcPayUrl) ||
                 !Uri.TryCreate(btcPaySettings?.BtcPayUrl, UriKind.Absolute, out var btcpayUri))
@@ -117,7 +125,11 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
                 return null;
             }
 
+            #if NET10_0_OR_GREATER
+            var myStore = await _storeContext.GetCurrentStoreAsync();
+#else
             var myStore = _storeContext.GetCurrentStore();
+#endif
             //var adminUrl = new Uri(new Uri(myStore.Url),
             //    _linkGenerator.GetPathByAction(HttpContext, "GetAutomaticApiKeyConfig", "PaymentBTCPayServer",
             //        new { ssid = myStore.Id, btcpayuri = btcpayUri }));
@@ -202,7 +214,11 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
 
                 await _settingService.SaveSettingAsync<BtcPaySettings>(settings);
 
+                #if NET10_0_OR_GREATER
+                string? result = await GetRedirectUri(settings);
+#else
                 string? result = GetRedirectUri(settings);
+#endif
                 if (result != null)
                 {
                     return Redirect(result);
@@ -250,7 +266,11 @@ namespace Nop.Plugin.Payments.BTCPayServer.Controllers
         [HttpPost]
         public async Task<IActionResult> GetAutomaticApiKeyConfig()
         {
+            #if NET10_0_OR_GREATER
+            var myStore = await _storeContext.GetCurrentStoreAsync();
+#else
             var myStore = _storeContext.GetCurrentStore();
+#endif
 
             Request.Query.TryGetValue("ssid", out var ssidx);
             var ssid = int.Parse(ssidx.FirstOrDefault() ?? myStore.Id.ToString());

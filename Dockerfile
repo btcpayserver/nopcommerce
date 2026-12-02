@@ -3,6 +3,10 @@
 # release inside the core source tree, then the whole Nop.Web app is
 # published with the plugin output in /app/Plugins/Payments.BTCPayServer.
 ARG NOPCOMMERCE_VERSION=release-4.90.8
+# nopCommerce 5.00 requires .NET 10: build with DOTNET_SDK=10.0-alpine
+ARG DOTNET_SDK=9.0-alpine
+# runtime image matching the built app (ASPNET_RUNTIME=10.0-alpine for 5.00)
+ARG ASPNET_RUNTIME=9.0-alpine
 
 # Fetch the nopCommerce source tree the plugin builds against
 FROM alpine/git AS nopcommerce-src
@@ -11,7 +15,7 @@ WORKDIR /nop
 RUN git clone --depth 1 --branch "${NOPCOMMERCE_VERSION}" https://github.com/nopSolutions/nopCommerce.git .
 
 # Build the full solution (core + all bundled plugins + this plugin)
-FROM mcr.microsoft.com/dotnet/sdk:9.0-alpine AS build
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK} AS build
 ARG NOPCOMMERCE_VERSION
 WORKDIR /src
 COPY --from=nopcommerce-src /nop/src .
@@ -51,7 +55,7 @@ RUN PLUGDIR=/app/published/Plugins/Payments.BTCPayServer \
                  wwwroot/sitemaps
 
 # Runtime image (mirrors the official nopCommerce Dockerfile for 4.90.x)
-FROM mcr.microsoft.com/dotnet/aspnet:9.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:${ASPNET_RUNTIME:-9.0-alpine} AS runtime
 
 # add globalization support
 RUN apk add --no-cache icu-libs icu-data-full
