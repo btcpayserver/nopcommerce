@@ -27,9 +27,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - nop_version: release-4.80.9
-            folder: nopCommerce-4.80
-            dotnet: '9.x'
           - nop_version: release-4.90.8
             folder: nopCommerce-4.90
             dotnet: '9.x'
@@ -136,7 +133,7 @@ jobs:
           import zipfile
           z = zipfile.ZipFile('BTCPayServer-NopCommerce.zip')
           names = z.namelist()
-          for folder in ('nopCommerce-4.80', 'nopCommerce-4.90', 'nopCommerce-5.00'):
+          for folder in ('nopCommerce-4.90', 'nopCommerce-5.00'):
               base = f'BTCPayServer/{folder}/Payments.BTCPayServer'
               assert f'{base}/plugin.json' in names, f'{folder}: plugin.json missing'
               assert f'{base}/Nop.Plugin.Payments.BTCPayServer.dll' in names, f'{folder}: BTCPayServer dll missing'
@@ -153,4 +150,4 @@ jobs:
             --title "Release $GITHUB_REF_NAME" \
             --notes "nopCommerce plugin release $GITHUB_REF_NAME.
 
-          The zip contains a build of the plugin for each supported nopCommerce version (nopCommerce-4.80, nopCommerce-4.90, nopCommerce-5.00). Upload the folder matching your nopCommerce version to your store's Plugins directory, or install it from the admin area."
+          The zip contains a build of the plugin for each supported nopCommerce version (nopCommerce-4.90, nopCommerce-5.00). Upload the folder matching your nopCommerce version to your store's Plugins directory, or install it from the admin area."
